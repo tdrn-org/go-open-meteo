@@ -97,7 +97,7 @@ func newClient(apiURL *url.URL, options ...ClientOption) (*Client, error) {
 	return client, nil
 }
 
-// See [api.GetV1ForecastWithResponse]
+// See [api.ClientWithResponsesInterface.GetV1ForecastWithResponse]
 func (client *Client) GetV1Forecast(ctx context.Context, params *api.GetV1ForecastParams, reqEditors ...api.RequestEditorFn) (*api.GetV1ForecastResponse, error) {
 	retry := true
 	for {
@@ -113,7 +113,7 @@ func (client *Client) GetV1Forecast(ctx context.Context, params *api.GetV1Foreca
 		if err != nil {
 			return nil, err
 		}
-		return response, err
+		return response, nil
 	}
 }
 
