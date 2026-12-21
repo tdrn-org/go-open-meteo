@@ -22,12 +22,12 @@ var ErrAPIFailure = errors.New("API failure")
 
 // Client instances are used to access the REST API.
 type Client struct {
-	apiURL         *url.URL
-	apiClient      api.ClientWithResponsesInterface
-	httpClient     *http.Client
-	logger         *slog.Logger
-	requestEditors []api.RequestEditorFn
-	retryHandler   func(*http.Response, any) bool
+	apiURL                  *url.URL
+	apiClient               api.ClientWithResponsesInterface
+	httpClient              api.HttpRequestDoer
+	logger                  *slog.Logger
+	requestEditors          []api.RequestEditorFn
+	checkAPIResponseHandler func(*http.Response, any) (bool, error)
 }
 
 // ClientOption interface is used to set Client options during Client creation.
@@ -46,7 +46,7 @@ func (f ClientOptionFunc) Apply(client *Client) {
 
 // WithHttpClient sets a Client instance's [http.Client] which is used
 // to access the REST API.
-func WithHttpClient(httpClient *http.Client) ClientOptionFunc {
+func WithHttpClient(httpClient api.HttpRequestDoer) ClientOptionFunc {
 	return func(client *Client) {
 		client.httpClient = httpClient
 	}
@@ -60,11 +60,16 @@ func WithLogger(logger *slog.Logger) ClientOptionFunc {
 	}
 }
 
-// WithRetryHandler sets the retry handler to invoke in case of an API error
-// (e.g. to refresh login).
-func WithRetryHandler(retryHandler func(*http.Response, any) bool) ClientOptionFunc {
+// WithCheckAPIResponseHandler sets the check API response handler to invoke for extended
+// API result checks.
+//
+// This handler is invoked everytime an API call returns without a system error. The returned
+// bool value indicates whether the API call should be retried right away (e.g. after re-authentication).
+// A returned nil error indicates success and the API response is forwarded to the caller. Otherwise
+// the returned error is forwarded to the call.
+func WithCheckAPIResponseHandler(checkAPIResponseHandler func(*http.Response, any) (bool, error)) ClientOptionFunc {
 	return func(client *Client) {
-		client.retryHandler = retryHandler
+		client.checkAPIResponseHandler = checkAPIResponseHandler
 	}
 }
 
@@ -105,7 +110,7 @@ func (client *Client) GetV1Forecast(ctx context.Context, params *api.GetV1Foreca
 		if err != nil {
 			return nil, client.wrapSystemError(err)
 		}
-		retry, err = client.checkAPIResponse(response.HTTPResponse, response, retry)
+		retry, err = client.checkAPIResponse(response.HTTPResponse, response)
 		if retry {
 			retry = false
 			continue
@@ -140,12 +145,18 @@ func (client *Client) wrapSystemError(err error) error {
 	return fmt.Errorf("%w %s (cause: %w)", ErrClientFailure, client.operationID(), err)
 }
 
-func (client *Client) checkAPIResponse(httpResponse *http.Response, apiResponse any, retry bool) (bool, error) {
+func (client *Client) checkAPIResponse(httpResponse *http.Response, apiResponse any) (bool, error) {
+	if client.checkAPIResponseHandler != nil {
+		return client.checkAPIResponseHandler(httpResponse, apiResponse)
+	}
 	if 200 <= httpResponse.StatusCode && httpResponse.StatusCode < 300 {
 		return false, nil
 	}
-	if !retry || client.retryHandler == nil || !client.retryHandler(httpResponse, apiResponse) {
-		return false, fmt.Errorf("%w %s (status: %s)", ErrAPIFailure, client.operationID(), httpResponse.Status)
-	}
-	return true, nil
+	return false, fmt.Errorf("%w %s (status: %s)", ErrAPIFailure, client.operationID(), httpResponse.Status)
+}
+
+// ClientInterface defines the API interface implemented by Client.
+type ClientInterface interface {
+	// See [api.ClientWithResponsesInterface.GetV1ForecastWithResponse]
+	GetV1Forecast(ctx context.Context, params *api.GetV1ForecastParams, reqEditors ...api.RequestEditorFn) (*api.GetV1ForecastResponse, error)
 }
